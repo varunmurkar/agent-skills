@@ -11,22 +11,25 @@ readonly CODEX_HOME_DIR="${CODEX_HOME:-${HOME}/.codex}"
 readonly USER_AGENTS_DIR="${HOME}/.agents"
 readonly USER_AGENTS_SKILLS_DIR="${HOME}/.agents/skills"
 readonly CAVEMAN_INSTALL_URL="https://raw.githubusercontent.com/JuliusBrussee/caveman/v2.3.1/install.sh"
-readonly CAVEMAN_SOURCE="JuliusBrussee/caveman"
-readonly CAVEKIT_SOURCE="JuliusBrussee/cavekit"
-readonly SUPABASE_SOURCE="supabase/agent-skills"
-readonly CAVEMAN_SKILLS=(caveman caveman-commit investigate-first lean-build migration safe-refactor surgical-patch verify-and-stop)
-readonly CAVEKIT_SKILLS=(spec build check backprop)
-readonly SUPABASE_SKILLS=(supabase supabase-postgres-best-practices)
+readonly UPDATER_SOURCE="${SCRIPT_DIR}/agent_skill_updates.py"
+readonly UPDATER_SERVICE_SOURCE="${SCRIPT_DIR}/agent-skill-updates.service"
+readonly UPDATER_TIMER_SOURCE="${SCRIPT_DIR}/agent-skill-updates.timer"
+readonly UPDATER_INSTALL_PATH="${HOME}/.local/bin/agent-skill-updates"
+readonly SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
 
 AVAILABLE_SKILLS=()
+EXTERNAL_SKILLS=()
+INSTALL_SKILLS=()
 
 SCOPE=""
 PROJECT_ROOT_INPUT="${PWD}"
 REQUESTED_TOOLS=()
 REQUESTED_SKILLS=()
 REPLACE_ALL=false
+WEEKLY_UPDATES=""
 
 TMP_DIR="$(mktemp -d)"
+readonly EXTERNAL_SKILLS_DIR="${TMP_DIR}/external-skills"
 trap 'rm -rf -- "${TMP_DIR}"' EXIT
 
 info() {
@@ -56,29 +59,87 @@ Options:
   --skill <name[,name...]>     Local skill subset to install. Defaults to all repository skills.
   --project-root <path>        Project root for --scope project. Defaults to the current directory.
   --replace-all                Replace existing skills, instruction files, rules, and plugins without prompting.
+  --weekly-updates             For --scope user, install the weekly skill update timer and notification review TUI.
+  --no-weekly-updates          Skip the weekly update prompt and setup.
   -h, --help                   Show this help text.
 
 Examples:
   scripts/install-agent-skills.sh --scope project --tool all
-  scripts/install-agent-skills.sh --scope user --tool codex,claude
+  scripts/install-agent-skills.sh --scope user --tool codex,claude --weekly-updates
   scripts/install-agent-skills.sh --scope project --tool cursor --skill backend,frontend
 
 Notes:
+  - Third-party skills are fetched from their owner repositories at install time.
   - The script prompts before replacing, renaming, or skipping collisions unless --replace-all is set.
   - Codex/OpenCode installs also wire in adapted AGENTS.md guidance.
   - Claude installs link CLAUDE.md to the canonical AGENTS.md guidance.
   - Cursor installs generate .cursor/rules/*.mdc wrappers from the skill content.
+  - User installs are offered optional weekly update checks for third-party skills.
 EOF
 }
 
-skills_agent_for_tool() {
-  case "$1" in
-    codex) printf 'codex\n' ;;
-    claude) printf 'claude-code\n' ;;
-    cursor) printf 'cursor\n' ;;
-    opencode) printf 'opencode\n' ;;
-    *) die "Unsupported Skills CLI tool: $1" ;;
+fetch_external_skills() {
+  command -v python3 >/dev/null 2>&1 || die "python3 is required to fetch upstream skills."
+  [[ -f "${UPDATER_SOURCE}" ]] || die "Missing updater script: ${UPDATER_SOURCE}"
+  mkdir -p -- "${EXTERNAL_SKILLS_DIR}"
+  info "Fetching third-party skills from upstream repositories."
+  python3 "${UPDATER_SOURCE}" fetch --dest "${EXTERNAL_SKILLS_DIR}"
+  mapfile -t EXTERNAL_SKILLS < <(find "${EXTERNAL_SKILLS_DIR}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+  ((${#EXTERNAL_SKILLS[@]} > 0)) || die "No upstream skills were fetched."
+}
+
+skill_source_dir() {
+  local name="$1"
+  if [[ -d "${EXTERNAL_SKILLS_DIR}/${name}" ]]; then
+    printf '%s\n' "${EXTERNAL_SKILLS_DIR}/${name}"
+  elif [[ -d "${SOURCE_SKILLS_DIR}/${name}" ]]; then
+    printf '%s\n' "${SOURCE_SKILLS_DIR}/${name}"
+  else
+    die "Missing source skill: ${name}"
+  fi
+}
+
+prompt_weekly_updates() {
+  local response
+
+  if [[ -n "${WEEKLY_UPDATES}" ]]; then
+    if [[ "${WEEKLY_UPDATES}" == "true" && "${SCOPE}" != "user" ]]; then
+      die "--weekly-updates requires --scope user."
+    fi
+    return
+  fi
+  WEEKLY_UPDATES=false
+  [[ "${SCOPE}" == "user" ]] || return
+  [[ -t 0 ]] || return
+  read -r -p "Install weekly third-party skill update checks (desktop notification + review TUI)? [y/N]: " response || true
+  case "${response,,}" in
+    y|yes) WEEKLY_UPDATES=true ;;
   esac
+}
+
+install_weekly_updater() {
+  [[ "${WEEKLY_UPDATES}" == "true" ]] || return
+  [[ -f "${UPDATER_SOURCE}" ]] || die "Missing updater script: ${UPDATER_SOURCE}"
+  [[ -f "${UPDATER_SERVICE_SOURCE}" ]] || die "Missing updater service: ${UPDATER_SERVICE_SOURCE}"
+  [[ -f "${UPDATER_TIMER_SOURCE}" ]] || die "Missing updater timer: ${UPDATER_TIMER_SOURCE}"
+
+  mkdir -p -- "${HOME}/.local/bin" "${SYSTEMD_USER_DIR}"
+  install -m 0755 "${UPDATER_SOURCE}" "${UPDATER_INSTALL_PATH}"
+  install -m 0644 "${UPDATER_SERVICE_SOURCE}" "${SYSTEMD_USER_DIR}/agent-skill-updates.service"
+  install -m 0644 "${UPDATER_TIMER_SOURCE}" "${SYSTEMD_USER_DIR}/agent-skill-updates.timer"
+  info "Installed weekly updater at ${UPDATER_INSTALL_PATH}."
+
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload >/dev/null 2>&1; then
+    if systemctl --user enable --now agent-skill-updates.timer >/dev/null 2>&1; then
+      info "Enabled weekly agent skill update timer."
+      systemctl --user start agent-skill-updates.service >/dev/null 2>&1 || \
+        warn "Timer enabled, but the initial update check could not notify."
+    else
+      warn "Could not enable agent-skill-updates.timer; enable it manually after the session starts."
+    fi
+  else
+    warn "systemd user manager unavailable; enable agent-skill-updates.timer manually."
+  fi
 }
 
 install_opencode_explore_agent() {
@@ -110,32 +171,6 @@ install_opencode_explore_agent() {
     cp -- "${REPO_ROOT}/agents/opencode/explore.md" "${target_file}"
     info "Installed OpenCode explore agent at ${target_file}."
   fi
-}
-
-install_external_skills() {
-  local source="$1"
-  local scope_flag=()
-  local tool
-  local agent
-  local skill
-  local skill_args=()
-  local -n skills_ref="$2"
-
-  [[ "${SCOPE}" == "user" ]] && scope_flag=(-g)
-  for tool in "${SELECTED_RUNTIME_TOOLS[@]}"; do
-    case "${tool}" in
-      codex|claude|cursor|opencode)
-        agent="$(skills_agent_for_tool "${tool}")"
-        skill_args=()
-        for skill in "${skills_ref[@]}"; do
-          skill_args+=(--skill "${skill}")
-        done
-        info "Installing selected ${source} skills for ${agent}."
-        npx -y skills add "${source}" "${scope_flag[@]}" -a "${agent}" \
-          "${skill_args[@]}" -y
-        ;;
-    esac
-  done
 }
 
 install_native_core() {
@@ -372,11 +407,12 @@ rewrite_skill_name() {
 install_skill_directory() {
   local source_name="$1"
   local destination_root="$2"
-  local source_dir="${SOURCE_SKILLS_DIR}/${source_name}"
+  local source_dir
   local install_name="${source_name}"
   local destination_dir="${destination_root}/${install_name}"
   local action
 
+  source_dir="$(skill_source_dir "${source_name}")"
   [[ -d "${source_dir}" ]] || die "Missing source skill directory: ${source_dir}"
   mkdir -p -- "${destination_root}"
 
@@ -483,9 +519,10 @@ write_cursor_rule_file() {
   local source_name="$1"
   local rule_name="$2"
   local target_file="$3"
-  local skill_file="${SOURCE_SKILLS_DIR}/${source_name}/SKILL.md"
+  local skill_file
   local description
 
+  skill_file="$(skill_source_dir "${source_name}")/SKILL.md"
   description="$(extract_skill_description "${skill_file}")"
   description="$(yaml_escape "${description}")"
 
@@ -498,7 +535,7 @@ alwaysApply: false
 ---
 # ${rule_name}
 
-Generated from \`agent-skills/skills/${source_name}/SKILL.md\` for Cursor.
+Generated from the installed \`${source_name}\` skill for Cursor.
 
 EOF
     extract_skill_body "${skill_file}"
@@ -797,6 +834,14 @@ parse_args() {
         REPLACE_ALL=true
         shift
         ;;
+      --weekly-updates)
+        WEEKLY_UPDATES=true
+        shift
+        ;;
+      --no-weekly-updates)
+        WEEKLY_UPDATES=false
+        shift
+        ;;
       -h|--help)
         usage
         exit 0
@@ -883,17 +928,26 @@ info "Scope: ${SCOPE}"
 info "Tools: ${SELECTED_RUNTIME_TOOLS[*]}"
 info "Skills: ${SELECTED_SKILLS[*]}"
 
+prompt_weekly_updates
+fetch_external_skills
+
+INSTALL_SKILLS=("${SELECTED_SKILLS[@]}")
+for skill_name in "${EXTERNAL_SKILLS[@]}"; do
+  push_unique "${skill_name}" INSTALL_SKILLS
+done
+info "Upstream skills: ${EXTERNAL_SKILLS[*]}"
+
 if [[ "${SCOPE}" == "user" ]]; then
   if array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}" || \
      array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}" || \
      array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    for skill_name in "${SELECTED_SKILLS[@]}"; do
+    for skill_name in "${INSTALL_SKILLS[@]}"; do
       install_skill_directory "${skill_name}" "${USER_AGENTS_SKILLS_DIR}"
     done
   fi
 
   if array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    for skill_name in "${SELECTED_SKILLS[@]}"; do
+    for skill_name in "${INSTALL_SKILLS[@]}"; do
       install_skill_compat_link "${skill_name}" "${HOME}/.claude/skills"
     done
   fi
@@ -901,7 +955,7 @@ if [[ "${SCOPE}" == "user" ]]; then
   if array_contains "cursor" "${SELECTED_RUNTIME_TOOLS[@]}"; then
     cursor_rule_root="${HOME}/.cursor/rules"
     install_cursor_doctrine_rule "${cursor_rule_root}"
-    for skill_name in "${SELECTED_SKILLS[@]}"; do
+    for skill_name in "${INSTALL_SKILLS[@]}"; do
       install_cursor_rule "${skill_name}" "${cursor_rule_root}"
     done
   fi
@@ -910,14 +964,14 @@ else
     case "${tool}" in
       codex|claude|opencode)
         skill_root="$(skill_root_for_tool "${tool}" "${PROJECT_ROOT}")"
-        for skill_name in "${SELECTED_SKILLS[@]}"; do
+        for skill_name in "${INSTALL_SKILLS[@]}"; do
           install_skill_directory "${skill_name}" "${skill_root}"
         done
         ;;
       cursor)
         cursor_rule_root="${PROJECT_ROOT}/.cursor/rules"
         install_cursor_doctrine_rule "${cursor_rule_root}"
-        for skill_name in "${SELECTED_SKILLS[@]}"; do
+        for skill_name in "${INSTALL_SKILLS[@]}"; do
           install_cursor_rule "${skill_name}" "${cursor_rule_root}"
         done
         ;;
@@ -925,14 +979,9 @@ else
   done
 fi
 
-# Upstream sources own workflow, Caveman, and Supabase skills. Install in this
-# order so Caveman's versions win any shared skill-name collisions.
-install_external_skills "${SUPABASE_SOURCE}" SUPABASE_SKILLS
-install_external_skills "${CAVEKIT_SOURCE}" CAVEKIT_SKILLS
 if [[ "${SCOPE}" == "user" ]]; then
   install_caveman_user_runtime
 fi
-install_external_skills "${CAVEMAN_SOURCE}" CAVEMAN_SKILLS
 install_native_core
 
 if array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
@@ -987,6 +1036,8 @@ else
   if array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}"; then
     install_claude_link "${HOME}/.claude/CLAUDE.md" "${USER_AGENTS_DIR}/AGENTS.md"
   fi
+
+  install_weekly_updater
 fi
 
 info "Finished. Restart the target tool if it does not pick up the new skills or rules immediately."

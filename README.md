@@ -4,6 +4,8 @@ Reusable agent skills and companion instruction files for Codex, Claude Code, Cu
 
 ## Included skills
 
+Repository-owned skills (checked in):
+
 Core workflow:
 
 - `engineering-core`
@@ -12,35 +14,29 @@ Core workflow:
 - `testing`
 - `pr-review` — PR/code review entrypoint and quality gates
 
-Spec-driven development:
-
-- `spec` — SPEC.md create/amend/bug recording
-- `build` — implement SPEC.md tasks
-- `check` — read-only spec/PRD drift
-- `backprop` — failure-to-invariant protocol
-
-Caveman ecosystem (upstream):
-
-- Caveman: `caveman`, `caveman-commit`, `investigate-first`, `lean-build`,
-  `migration`, `safe-refactor`, `surgical-patch`, `verify-and-stop`
-- Cavekit: `spec`, `build`, `check`, `backprop`
-- Supabase: `supabase`, `supabase-postgres-best-practices`
-
 Security and platform:
 
 - `security-best-practices`
 - `harden-github-actions`
-- `supabase`
-- `supabase-postgres-best-practices` (upstream)
 
 Documentation:
 
 - `find-docs`
 
+Third-party skills (fetched from their owner repositories at install time):
+
+- Cloudflare: `security-audit`
+- Supabase: `supabase`, `supabase-postgres-best-practices`
+- shadcn: `shadcn`
+- Railway: `use-railway`
+- Caveman: `caveman`, `caveman-commit`, `investigate-first`, `lean-build`,
+  `migration`, `safe-refactor`, `surgical-patch`, `verify-and-stop`
+
 ## Install
 
 Clone this repository, then run the installer from the repo root. The installer
-fetches Caveman, Cavekit, and Supabase skills from their upstream repositories.
+fetches third-party skills from their owner repositories instead of keeping
+checked-in copies.
 
 ```bash
 ./scripts/install-agent-skills.sh --scope project --tool all
@@ -55,9 +51,14 @@ You can target one tool or several tools at once:
 
 ```bash
 ./scripts/install-agent-skills.sh --scope project --tool codex
-./scripts/install-agent-skills.sh --scope user --tool claude,opencode
+./scripts/install-agent-skills.sh --scope user --tool claude,opencode --weekly-updates
 ./scripts/install-agent-skills.sh --scope project --tool cursor --skill backend,frontend
 ```
+
+User installs are offered optional weekly update checks for third-party skills.
+Use `--weekly-updates` to enable them unattended, or `--no-weekly-updates` to
+skip the prompt. The updater notifies through Omarchy on updates and opens a
+terminal diff review where each update is installed only after approval.
 
 The installer is intentionally interactive when it finds local collisions.
 
@@ -78,6 +79,17 @@ agent directory:
 
 Codex and OpenCode read that location directly. Claude Code also gets
 compatibility symlinks under `~/.claude/skills/`.
+
+With weekly updates enabled, user installs also place:
+
+- `~/.local/bin/agent-skill-updates`
+- `~/.config/systemd/user/agent-skill-updates.service`
+- `~/.config/systemd/user/agent-skill-updates.timer`
+
+The timer checks installed third-party skills weekly. Staged updates live under
+`~/.local/state/agent-skill-updates/`. To open the review TUI manually, run
+`agent-skill-updates tui`; to check without waiting for the timer, run
+`agent-skill-updates check`.
 
 ### Codex
 
@@ -169,7 +181,9 @@ Open the project in Cursor after installing the generated `.cursor/rules/*.mdc` 
 
 ## Notes
 
-- The installer requires Node/npm and network access for upstream skills.
-- Caveman runtime uses pinned `v2.3.1`; selected skill content comes from its upstream repository.
-- Project installs use `npx skills add`; user installs use `-g` and also run Caveman's pinned runtime installer.
+- Fetching third-party skills and running the updater require Python 3, git, and network access.
+- The Caveman runtime installer uses pinned `v2.3.1` and requires Node.js/npm; third-party skill content is fetched from the owner repositories.
+- Project installs never enable the weekly timer; user installs run Caveman's pinned runtime installer.
 - The generated project and user guidance rewrites the root `AGENTS.md` skill-path references so they point at the active installed skill path.
+- Repository-owned skills live under `skills/`; third-party skills are defined once in `scripts/agent_skill_updates.py` and fetched for both installation and updates.
+- Run `python3 scripts/test_agent_skill_updates.py` to test the fetcher and updater.

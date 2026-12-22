@@ -50,7 +50,7 @@ Provide one reusable PR/code review procedure while letting project overlays def
    - If the diff touches `.github/workflows/*`, GitHub Actions permissions, action pinning, or zizmor findings, load `../harden-github-actions/SKILL.md`.
 
 5. PRD/spec drift
-   - If user asks for PRD/spec drift, requirements alignment, invariants, or spec-vs-code review, use the installed Cavekit `check` skill.
+   - If user asks for PRD/spec drift, requirements alignment, invariants, or spec-vs-code review, compare the scope against the spec directly.
    - Keep drift checks read-only and report-only.
 
 ## Procedure

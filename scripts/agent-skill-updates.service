@@ -1,0 +1,8 @@
+[Unit]
+Description=Check installed third-party agent skills for updates
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/agent-skill-updates check
+TimeoutStartSec=10min
