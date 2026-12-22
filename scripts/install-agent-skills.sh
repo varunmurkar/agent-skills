@@ -106,11 +106,11 @@ prompt_weekly_updates() {
     if [[ "${WEEKLY_UPDATES}" == "true" && "${SCOPE}" != "user" ]]; then
       die "--weekly-updates requires --scope user."
     fi
-    return
+    return 0
   fi
   WEEKLY_UPDATES=false
-  [[ "${SCOPE}" == "user" ]] || return
-  [[ -t 0 ]] || return
+  [[ "${SCOPE}" == "user" ]] || return 0
+  [[ -t 0 ]] || return 0
   read -r -p "Install weekly third-party skill update checks (desktop notification + review TUI)? [y/N]: " response || true
   case "${response,,}" in
     y|yes) WEEKLY_UPDATES=true ;;
@@ -118,7 +118,9 @@ prompt_weekly_updates() {
 }
 
 install_weekly_updater() {
-  [[ "${WEEKLY_UPDATES}" == "true" ]] || return
+  if [[ "${WEEKLY_UPDATES}" != "true" ]]; then
+    return 0
+  fi
   [[ -f "${UPDATER_SOURCE}" ]] || die "Missing updater script: ${UPDATER_SOURCE}"
   [[ -f "${UPDATER_SERVICE_SOURCE}" ]] || die "Missing updater service: ${UPDATER_SERVICE_SOURCE}"
   [[ -f "${UPDATER_TIMER_SOURCE}" ]] || die "Missing updater timer: ${UPDATER_TIMER_SOURCE}"
@@ -191,6 +193,19 @@ install_native_core() {
     info "Installing native-core.md to ${target_root}."
     curl -fsSL "${url}" -o "${target_root}/native-core.md"
   done
+}
+
+install_trail_cli() {
+  if command -v trail >/dev/null 2>&1; then
+    info "Trail CLI already installed at $(command -v trail)."
+    return
+  fi
+  command -v npm >/dev/null 2>&1 || \
+    die "Trail CLI is required for repository search; install Node.js/npm (22.3+ or 20.16+) and rerun."
+  info "Installing Trail CLI (@trailhq/trail-code)."
+  npm install -g @trailhq/trail-code
+  command -v trail >/dev/null 2>&1 || \
+    die "Trail installed, but trail is not on PATH. Add npm's global bin directory to PATH and rerun."
 }
 
 install_caveman_user_runtime() {
@@ -980,7 +995,11 @@ else
 fi
 
 if [[ "${SCOPE}" == "user" ]]; then
+  install_trail_cli
   install_caveman_user_runtime
+else
+  command -v trail >/dev/null 2>&1 || \
+    warn "Trail CLI not found; install it with: npm install -g @trailhq/trail-code"
 fi
 install_native_core
 

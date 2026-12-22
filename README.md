@@ -135,13 +135,14 @@ The installer also generates a Cursor doctrine rule from the repo root `AGENTS.m
 ## Cost-effective agents
 
 The installer also installs a read-only OpenCode `explore` agent using
-`ollama-cloud/deepseek-v4-flash:0731` and the FFF MCP search tools:
+`ollama-cloud/deepseek-v4.1-flash` and Trail's read-only search commands:
 
 - user: `~/.config/opencode/agents/explore.md`
 - project: `.opencode/agents/explore.md`
 
 Project configuration overrides the user-level agent. Restart OpenCode after
-installation so it reloads the agent configuration.
+installation so it reloads the agent configuration. Run `trail init` in each
+repository you want indexed for Trail-backed search.
 
 ### Codex
 
@@ -182,8 +183,9 @@ Open the project in Cursor after installing the generated `.cursor/rules/*.mdc` 
 ## Notes
 
 - Fetching third-party skills and running the updater require Python 3, git, and network access.
+- User installs install the Trail CLI (`@trailhq/trail-code`) through npm when it is missing; Trail requires Node.js 22.3+ (or 20.16+) and `trail init` per repository.
 - The Caveman runtime installer uses pinned `v2.3.1` and requires Node.js/npm; third-party skill content is fetched from the owner repositories.
-- Project installs never enable the weekly timer; user installs run Caveman's pinned runtime installer.
+- Project installs never enable the weekly timer; user installs run the Trail CLI install and Caveman's pinned runtime installer.
 - The generated project and user guidance rewrites the root `AGENTS.md` skill-path references so they point at the active installed skill path.
 - Repository-owned skills live under `skills/`; third-party skills are defined once in `scripts/agent_skill_updates.py` and fetched for both installation and updates.
 - Run `python3 scripts/test_agent_skill_updates.py` to test the fetcher and updater.
