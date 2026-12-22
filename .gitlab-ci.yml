@@ -1,0 +1,29 @@
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+default:
+  # The scanner supports Python 3.11–3.14; keep both jobs on the 3.14 patch line.
+  image: python:3.14-slim
+
+updater:
+  script:
+    - python scripts/test_agent_skill_updates.py
+    - bash -n scripts/install-agent-skills.sh
+
+skill_scan:
+  tags:
+    - saas-linux-small-amd64
+  script:
+    - 'python -m pip install --only-binary=:all: --require-hashes -r .gitlab/skill-scanner.txt'
+    - |
+      cd /tmp
+      env -i PATH="$PATH" HOME=/tmp skill-scanner scan-all "$CI_PROJECT_DIR/skills" \
+        --recursive --format json --output "$CI_PROJECT_DIR/skill-scan.json"
+  artifacts:
+    when: always
+    paths:
+      - skill-scan.json
+    expire_in: 1 week
+  allow_failure: true
