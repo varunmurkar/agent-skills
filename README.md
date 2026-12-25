@@ -17,7 +17,7 @@ Core workflow:
 Security and platform:
 
 - `security-best-practices`
-- `harden-github-actions`
+- `harden-ci` (GitHub Actions and GitLab CI)
 
 Documentation:
 
@@ -152,6 +152,8 @@ Examples:
 
 ```text
 $backend
+`harden-ci` replaces `harden-github-actions`. After installing it, remove the old installed copy from skill discovery. Use `harden-ci` for CI security audits or setup; it refreshes a single shared upstream reference on demand.
+
 $testing
 ```
 

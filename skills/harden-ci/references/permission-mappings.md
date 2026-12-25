@@ -1,7 +1,7 @@
 # GitHub Actions Permission Mappings
 
 GITHUB_TOKEN permission requirements for common GitHub Actions. Used by the
-`harden-github-actions` skill when resolving `excessive-permissions` findings.
+`harden-ci` skill when resolving `excessive-permissions` findings.
 
 **If an action is not in this table, you MUST fetch its README on GitHub and read the
 documented permission requirements before proceeding. Then add it to this table.**

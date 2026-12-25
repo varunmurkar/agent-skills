@@ -47,7 +47,7 @@ Provide one reusable PR/code review procedure while letting project overlays def
 4. Security
    - For explicit security review/hardening requests, load `../security-best-practices/SKILL.md`.
    - For general review, flag obvious high-impact security issues and run configured security gates.
-   - If the diff touches `.github/workflows/*`, GitHub Actions permissions, action pinning, or zizmor findings, load `../harden-github-actions/SKILL.md`.
+   - If the diff changes CI trust, permissions, credentials, triggers, or dependency pins on GitHub or GitLab, load `../harden-ci/SKILL.md`.
 
 5. PRD/spec drift
    - If user asks for PRD/spec drift, requirements alignment, invariants, or spec-vs-code review, compare the scope against the spec directly.
@@ -106,4 +106,4 @@ Provide one reusable PR/code review procedure while letting project overlays def
 - Do not run coderabbit a second time to verify, rate limits will block.
 - Do not route fresh review requests to any other review skill unless the request is specifically about existing PR comments/threads.
 - External expert review is opt-in only; `pr-review` owns broad review phrasing.
-- GitHub-only specializations stay explicit. For example, `CodeRabbit` and `harden-github-actions` do not imply GitLab parity.
+- GitHub-only specializations stay explicit. The `CodeRabbit` procedure does not imply GitLab parity.

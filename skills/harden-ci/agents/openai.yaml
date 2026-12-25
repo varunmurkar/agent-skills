@@ -1,0 +1,4 @@
+interface:
+  display_name: "Harden CI"
+  short_description: "Secure GitHub Actions and GitLab CI"
+  default_prompt: "Audit or harden this project's CI. Reuse existing tools and check who can trigger runs."
