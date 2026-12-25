@@ -132,6 +132,8 @@ The installer also generates a Cursor doctrine rule from the repo root `AGENTS.m
 
 ## Start using the skills
 
+`harden-ci` replaces `harden-github-actions`. After installing it, remove the old installed copy from skill discovery. Use `harden-ci` for CI security audits or setup; it refreshes a single shared upstream reference on demand.
+
 ## Cost-effective agents
 
 The installer also installs a read-only OpenCode `explore` agent using
@@ -152,8 +154,6 @@ Examples:
 
 ```text
 $backend
-`harden-ci` replaces `harden-github-actions`. After installing it, remove the old installed copy from skill discovery. Use `harden-ci` for CI security audits or setup; it refreshes a single shared upstream reference on demand.
-
 $testing
 ```
 
