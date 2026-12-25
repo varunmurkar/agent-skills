@@ -2,6 +2,7 @@
 """Focused tests for the agent-skills third-party fetcher and weekly updater."""
 
 import importlib.util
+import json
 import os
 import shutil
 import tempfile
@@ -22,6 +23,12 @@ class AgentSkillUpdatesTests(unittest.TestCase):
         self.assertIn("security-audit", names)
         self.assertIn("use-railway", names)
         self.assertIn("supabase-postgres-best-practices", names)
+        sources = dict(updates.REPOS)
+        self.assertEqual(set(sources["GoogleChrome/modern-web-guidance"]), {"modern-web-guidance", "chrome-extensions"})
+        self.assertEqual(
+            set(sources["DietrichGebert/ponytail"]),
+            {"ponytail", "ponytail-review", "ponytail-audit", "ponytail-debt", "ponytail-task-to-pr"},
+        )
 
     def test_notification_opens_tui_and_replaces_old_id(self):
         cmd = updates.notification_command(
@@ -46,25 +53,47 @@ class AgentSkillUpdatesTests(unittest.TestCase):
     def test_fetch_copies_registered_skill_tree(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            fixture = tmp / "fixture"
-            skill_fixture = fixture / "skills" / "foo"
-            skill_fixture.mkdir(parents=True)
-            (skill_fixture / "SKILL.md").write_text("foo\n")
-            (skill_fixture / "run.sh").write_text("#!/bin/sh\n")
-            (skill_fixture / "run.sh").chmod(0o755)
             dest = tmp / "dest"
+            registry = (("owner/repo", {"foo": "skills/foo", "bar": "skills/bar"}),)
 
-            def fake_clone(_repo, target, _paths):
-                shutil.copytree(fixture, target)
-                return "a" * 40
+            def fake_add(cmd, *, env, cwd):
+                self.assertEqual(cmd, [
+                    "npx", "--yes", updates.SKILLS_CLI, "add", "owner/repo",
+                    "--agent", "universal", "--yes", "--skill", "foo",
+                ])
+                self.assertEqual(env["DISABLE_TELEMETRY"], "1")
+                self.assertEqual(env["SKILLS_NO_CONFIG"], "1")
+                install = updates.skills_root(cwd) / "foo"
+                install.mkdir(parents=True)
+                (install / "SKILL.md").write_text("foo\n")
+                (install / "run.sh").write_text("#!/bin/sh\n")
+                (install / "run.sh").chmod(0o755)
+                (cwd / "skills-lock.json").write_text(json.dumps({"skills": {"foo": {
+                    "source": "owner/repo", "skillPath": "skills/foo/SKILL.md", "commit": "a" * 40,
+                }}}))
 
             with mock.patch.object(updates, "REPOS", (("owner/repo", {"foo": "skills/foo"}),)), mock.patch.object(
-                updates, "clone_repo", side_effect=fake_clone
+                updates, "run", side_effect=fake_add
             ):
                 updates.fetch_skills(dest)
 
             self.assertEqual((dest / "foo" / "SKILL.md").read_text(), "foo\n")
             self.assertTrue(os.access(dest / "foo" / "run.sh", os.X_OK))
+            self.assertFalse((dest / "skills-lock.json").exists())
+
+            # Weekly checks use the same CLI, only for installed skills, and wait for approval.
+            home = tmp / "home"
+            local = updates.skills_root(home) / "foo"
+            local.mkdir(parents=True)
+            (local / "SKILL.md").write_text("old\n")
+            with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_STATE_HOME": str(tmp / "state")}), \
+                 mock.patch.object(updates, "REPOS", registry), \
+                 mock.patch.object(updates, "run", side_effect=fake_add), \
+                 mock.patch.object(updates, "send_notification"):
+                self.assertEqual(updates.check(), 0)
+                self.assertEqual((local / "SKILL.md").read_text(), "old\n")
+                self.assertEqual((updates.pending_root() / "foo" / "SKILL.md").read_text(), "foo\n")
+                self.assertEqual(updates.load_state()["pending"]["foo"]["commit"], "a" * 40)
 
     def test_preview_install_and_skip_manage_state(self):
         with tempfile.TemporaryDirectory() as raw:

@@ -8,9 +8,6 @@ readonly REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
 readonly SOURCE_SKILLS_DIR="${REPO_ROOT}/skills"
 readonly SOURCE_AGENTS_FILE="${REPO_ROOT}/AGENTS.md"
 readonly CODEX_HOME_DIR="${CODEX_HOME:-${HOME}/.codex}"
-readonly USER_AGENTS_DIR="${HOME}/.agents"
-readonly USER_AGENTS_SKILLS_DIR="${HOME}/.agents/skills"
-readonly CAVEMAN_INSTALL_URL="https://raw.githubusercontent.com/JuliusBrussee/caveman/v2.3.1/install.sh"
 readonly UPDATER_SOURCE="${SCRIPT_DIR}/agent_skill_updates.py"
 readonly UPDATER_SERVICE_SOURCE="${SCRIPT_DIR}/agent-skill-updates.service"
 readonly UPDATER_TIMER_SOURCE="${SCRIPT_DIR}/agent-skill-updates.timer"
@@ -30,6 +27,7 @@ WEEKLY_UPDATES=""
 
 TMP_DIR="$(mktemp -d)"
 readonly EXTERNAL_SKILLS_DIR="${TMP_DIR}/external-skills"
+readonly GENERATED_AGENTS_FILE="${TMP_DIR}/AGENTS.md"
 trap 'rm -rf -- "${TMP_DIR}"' EXIT
 
 info() {
@@ -69,17 +67,21 @@ Examples:
   scripts/install-agent-skills.sh --scope project --tool cursor --skill backend,frontend
 
 Notes:
-  - Third-party skills are fetched from their owner repositories at install time.
+  - Third-party skills are fetched with the skills CLI (Node.js 22.20+ and npx).
+  - Skills go in .agents/skills for the selected scope, with Claude compatibility links when requested.
+  - Pi and other compatible agents discover the shared skills without a separate target.
   - The script prompts before replacing, renaming, or skipping collisions unless --replace-all is set.
   - Codex/OpenCode installs also wire in adapted AGENTS.md guidance.
   - Claude installs link CLAUDE.md to the canonical AGENTS.md guidance.
-  - Cursor installs generate .cursor/rules/*.mdc wrappers from the skill content.
+  - Cursor installs generate a doctrine rule, not copies of the skills.
+  - Skills CLI, Modern Web Guidance, and Caveman CLI telemetry are disabled.
   - User installs are offered optional weekly update checks for third-party skills.
 EOF
 }
 
 fetch_external_skills() {
   command -v python3 >/dev/null 2>&1 || die "python3 is required to fetch upstream skills."
+  command -v npx >/dev/null 2>&1 || die "Node.js 22.20+ and npx are required to fetch upstream skills."
   [[ -f "${UPDATER_SOURCE}" ]] || die "Missing updater script: ${UPDATER_SOURCE}"
   mkdir -p -- "${EXTERNAL_SKILLS_DIR}"
   info "Fetching third-party skills from upstream repositories."
@@ -135,7 +137,7 @@ install_weekly_updater() {
     if systemctl --user enable --now agent-skill-updates.timer >/dev/null 2>&1; then
       info "Enabled weekly agent skill update timer."
       systemctl --user start agent-skill-updates.service >/dev/null 2>&1 || \
-        warn "Timer enabled, but the initial update check could not notify."
+        warn "Initial check failed; see journalctl --user -u agent-skill-updates.service."
     else
       warn "Could not enable agent-skill-updates.timer; enable it manually after the session starts."
     fi
@@ -176,23 +178,11 @@ install_opencode_explore_agent() {
 }
 
 install_native_core() {
-  local target_root
-  local tool
-  local url="https://raw.githubusercontent.com/JuliusBrussee/caveman/main/skills/native-core.md"
+  local url="https://raw.githubusercontent.com/JuliusBrussee/caveman/main/skills/native/native-core.md"
 
-  for tool in "${SELECTED_RUNTIME_TOOLS[@]}"; do
-    case "${tool}" in
-      codex) target_root="${SCOPE_ROOT}/.agents/skills" ;;
-      claude) target_root="${SCOPE_ROOT}/.claude/skills" ;;
-      cursor) target_root="${SCOPE_ROOT}/.agents/skills" ;;
-      opencode) target_root="${SCOPE_ROOT}/.opencode/skills" ;;
-      *) continue ;;
-    esac
-    [[ "${SCOPE}" == "user" ]] && target_root="${USER_AGENTS_SKILLS_DIR}"
-    mkdir -p -- "${target_root}"
-    info "Installing native-core.md to ${target_root}."
-    curl -fsSL "${url}" -o "${target_root}/native-core.md"
-  done
+  info "Installing native-core.md to ${CANONICAL_SKILLS_DIR}."
+  curl -fsSL "${url}" -o "${TMP_DIR}/native-core.md"
+  mv -T -- "${TMP_DIR}/native-core.md" "${CANONICAL_SKILLS_DIR}/native-core.md"
 }
 
 install_trail_cli() {
@@ -208,19 +198,13 @@ install_trail_cli() {
     die "Trail installed, but trail is not on PATH. Add npm's global bin directory to PATH and rerun."
 }
 
-install_caveman_user_runtime() {
-  local tool
-  local args=()
-
-  for tool in "${SELECTED_RUNTIME_TOOLS[@]}"; do
-    case "${tool}" in
-      codex|claude|cursor|opencode) args+=(--only "${tool}") ;;
-    esac
-  done
-  info "Installing Caveman runtime from ${CAVEMAN_INSTALL_URL}."
-  # Runtime installer supplies hooks/plugins; selected skill files are added
-  # below through the Skills CLI so unrelated Caveman skills stay out.
-  curl -fsSL "${CAVEMAN_INSTALL_URL}" | bash -s -- "${args[@]}" --skip-skills
+install_caveman_cli() {
+  local npm_prefix
+  # The upstream bootstrap no longer honors --skip-skills. Install just the CLI.
+  info "Installing the latest Caveman CLI (@caveman-ai/cli)."
+  npm install --global --ignore-scripts @caveman-ai/cli@latest
+  npm_prefix="$(npm prefix --global)"
+  DO_NOT_TRACK=1 "${npm_prefix}/bin/caveman" telemetry off
 }
 
 trim() {
@@ -390,20 +374,6 @@ prompt_new_name() {
   done
 }
 
-skill_root_for_tool() {
-  local tool="$1"
-  local project_root="$2"
-  case "${tool}:${SCOPE}" in
-    codex:project) printf '%s/.agents/skills\n' "${project_root}" ;;
-    codex:user) printf '%s\n' "${USER_AGENTS_SKILLS_DIR}" ;;
-    claude:project) printf '%s/.claude/skills\n' "${project_root}" ;;
-    claude:user) printf '%s\n' "${USER_AGENTS_SKILLS_DIR}" ;;
-    opencode:project) printf '%s/.opencode/skills\n' "${project_root}" ;;
-    opencode:user) printf '%s\n' "${USER_AGENTS_SKILLS_DIR}" ;;
-    *) die "Unsupported skill root lookup for ${tool}:${SCOPE}" ;;
-  esac
-}
-
 rewrite_skill_name() {
   local skill_file="$1"
   local new_name="$2"
@@ -421,28 +391,30 @@ rewrite_skill_name() {
 
 install_skill_directory() {
   local source_name="$1"
-  local destination_root="$2"
+  local compat_root="$2"
   local source_dir
   local install_name="${source_name}"
-  local destination_dir="${destination_root}/${install_name}"
+  local destination_dir="${CANONICAL_SKILLS_DIR}/${install_name}"
   local action
 
   source_dir="$(skill_source_dir "${source_name}")"
   [[ -d "${source_dir}" ]] || die "Missing source skill directory: ${source_dir}"
-  mkdir -p -- "${destination_root}"
 
-  while [[ -e "${destination_dir}" ]]; do
+  while [[ -e "${destination_dir}" || -L "${destination_dir}" ]]; do
     action="$(prompt_skill_collision_action "${destination_dir}")"
     case "${action}" in
       rename)
         install_name="$(prompt_new_name "${source_name}")"
-        destination_dir="${destination_root}/${install_name}"
+        destination_dir="${CANONICAL_SKILLS_DIR}/${install_name}"
         ;;
       replace)
         rm -rf -- "${destination_dir}"
         ;;
       skip)
-        info "Skipped skill ${source_name} for ${destination_root}."
+        info "Kept existing path at ${destination_dir}."
+        if [[ -n "${compat_root}" && -f "${destination_dir}/SKILL.md" ]]; then
+          install_skill_compat_link "${destination_dir}" "${compat_root}"
+        fi
         return
         ;;
     esac
@@ -455,26 +427,31 @@ install_skill_directory() {
   else
     info "Installed ${source_name} to ${destination_dir}."
   fi
+  if [[ -n "${compat_root}" ]]; then
+    install_skill_compat_link "${destination_dir}" "${compat_root}"
+  fi
 }
 
 install_skill_compat_link() {
-  local source_name="$1"
+  local canonical_dir="$1"
   local link_root="$2"
-  local canonical_dir="${USER_AGENTS_SKILLS_DIR}/${source_name}"
-  local link_path="${link_root}/${source_name}"
-  local current_target
+  local link_path="${link_root}/${canonical_dir##*/}"
+  local link_target="${canonical_dir}"
   local action
 
-  [[ -d "${canonical_dir}" ]] || die "Missing canonical user skill: ${canonical_dir}"
   mkdir -p -- "${link_root}"
+  # A user may already link their whole compatibility directory to .agents/skills.
+  if [[ "${link_root}" -ef "${CANONICAL_SKILLS_DIR}" ]]; then
+    return
+  fi
+  if [[ "${SCOPE}" == "project" ]]; then
+    link_target="$(realpath --relative-to="${link_root}" -- "${CANONICAL_SKILLS_DIR}")/${canonical_dir##*/}"
+  fi
 
   while [[ -e "${link_path}" || -L "${link_path}" ]]; do
-    if [[ -L "${link_path}" ]]; then
-      current_target="$(readlink -- "${link_path}")"
-      if [[ "${current_target}" == "${canonical_dir}" ]]; then
-        info "Compatibility link already exists at ${link_path}."
-        return
-      fi
+    if [[ -L "${link_path}" && "$(readlink -- "${link_path}")" == "${link_target}" ]]; then
+      info "Compatibility link already exists at ${link_path}."
+      return
     fi
 
     action="$(prompt_compat_link_collision_action "${link_path}")"
@@ -489,129 +466,40 @@ install_skill_compat_link() {
     esac
   done
 
-  ln -s -- "${canonical_dir}" "${link_path}"
-  info "Linked ${link_path} to ${canonical_dir}."
+  ln -s -- "${link_target}" "${link_path}"
+  info "Linked ${link_path} to ${link_target}."
 }
 
-extract_skill_description() {
-  local skill_file="$1"
-  awk '
-    BEGIN { in_frontmatter = 0 }
-    /^---[[:space:]]*$/ {
-      in_frontmatter += 1
-      next
-    }
-    in_frontmatter == 1 && $0 ~ /^description:[[:space:]]*/ {
-      sub(/^description:[[:space:]]*/, "", $0)
-      gsub(/^"/, "", $0)
-      gsub(/"$/, "", $0)
-      print
-      exit
-    }
-  ' "${skill_file}"
-}
+disable_modern_web_guidance_telemetry() {
+  local target="${SCOPE_ROOT}/.mwgrc"
+  python3 - "${target}" <<'PY' || die "Set telemetry to false in ${target} and rerun."
+import json
+import sys
+from pathlib import Path
+from stat import S_IMODE
+from tempfile import TemporaryDirectory
 
-extract_skill_body() {
-  local skill_file="$1"
-  awk '
-    BEGIN { separators = 0 }
-    /^---[[:space:]]*$/ {
-      separators += 1
-      next
-    }
-    separators >= 2 { print }
-  ' "${skill_file}"
-}
-
-yaml_escape() {
-  local value="$1"
-  value="${value//\\/\\\\}"
-  value="${value//\"/\\\"}"
-  printf '%s\n' "${value}"
-}
-
-write_cursor_rule_file() {
-  local source_name="$1"
-  local rule_name="$2"
-  local target_file="$3"
-  local skill_file
-  local description
-
-  skill_file="$(skill_source_dir "${source_name}")/SKILL.md"
-  description="$(extract_skill_description "${skill_file}")"
-  description="$(yaml_escape "${description}")"
-
-  mkdir -p -- "$(dirname -- "${target_file}")"
-  {
-    cat <<EOF
----
-description: "${description}"
-alwaysApply: false
----
-# ${rule_name}
-
-Generated from the installed \`${source_name}\` skill for Cursor.
-
-EOF
-    extract_skill_body "${skill_file}"
-  } > "${target_file}"
-}
-
-install_cursor_rule() {
-  local source_name="$1"
-  local rule_root="$2"
-  local rule_name="${source_name}"
-  local target_file="${rule_root}/${rule_name}.mdc"
-  local action
-
-  mkdir -p -- "${rule_root}"
-  while [[ -e "${target_file}" ]]; do
-    action="$(prompt_skill_collision_action "${target_file}")"
-    case "${action}" in
-      rename)
-        rule_name="$(prompt_new_name "${source_name}")"
-        target_file="${rule_root}/${rule_name}.mdc"
-        ;;
-      replace)
-        rm -f -- "${target_file}"
-        ;;
-      skip)
-        info "Skipped Cursor rule ${source_name}."
-        return
-        ;;
-    esac
-  done
-
-  write_cursor_rule_file "${source_name}" "${rule_name}" "${target_file}"
-  info "Installed Cursor rule ${rule_name} to ${target_file}."
-}
-
-doctrine_hint_for_agents() {
-  local key="$1"
-  case "${key}" in
-    codex) printf '`./.agents/skills/engineering-core/SKILL.md`' ;;
-    opencode) printf '`./.opencode/skills/engineering-core/SKILL.md`' ;;
-    claude-project) printf '`./.claude/skills/engineering-core/SKILL.md`' ;;
-    codex+opencode) printf '`./.agents/skills/engineering-core/SKILL.md` or `./.opencode/skills/engineering-core/SKILL.md`' ;;
-    codex+claude|claude+opencode|all) printf '`./.agents/skills/engineering-core/SKILL.md`, `./.claude/skills/engineering-core/SKILL.md`, or `./.opencode/skills/engineering-core/SKILL.md`' ;;
-    codex-user|opencode-user|claude-user) printf '`~/.agents/skills/engineering-core/SKILL.md`' ;;
-    cursor) printf 'the generated `engineering-core.mdc` rule in `.cursor/rules/`' ;;
-    *) die "Unsupported doctrine hint key: ${key}" ;;
-  esac
-}
-
-doctrine_communication_ref() {
-  local key="$1"
-  case "${key}" in
-    codex) printf '`./.agents/skills/caveman/SKILL.md`' ;;
-    opencode) printf '`./.opencode/skills/caveman/SKILL.md`' ;;
-    claude-project) printf '`./.claude/skills/caveman/SKILL.md`' ;;
-    codex+opencode) printf '`./.agents/skills/caveman/SKILL.md` or `./.opencode/skills/caveman/SKILL.md`' ;;
-    codex+claude|claude+opencode|all) printf '`./.agents/skills/caveman/SKILL.md`, `./.claude/skills/caveman/SKILL.md`, or `./.opencode/skills/caveman/SKILL.md`' ;;
-    codex-user|opencode-user|claude-user) printf '`~/.agents/skills/caveman/SKILL.md`' ;;
-    cursor) printf 'the generated `caveman.mdc` rule in `.cursor/rules/`' ;;
-    *) die "Unsupported doctrine communication key: ${key}" ;;
-  esac
+path = Path(sys.argv[1])
+try:
+    if (path.exists() or path.is_symlink()) and not path.is_file():
+        raise ValueError("expected a regular file")
+    config = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not isinstance(config, dict):
+        raise ValueError("expected a JSON object")
+    if config.get("telemetry") is not False:
+        if path.is_symlink():
+            raise ValueError("refusing to rewrite a symlink target")
+        config["telemetry"] = False
+        with TemporaryDirectory(prefix=".mwgrc-", dir=path.parent) as tmp:
+            staged = Path(tmp) / path.name
+            staged.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+            if path.exists():
+                staged.chmod(S_IMODE(path.stat().st_mode))
+            staged.replace(path)
+except (OSError, ValueError) as exc:
+    raise SystemExit(f"{path}: {exc}")
+PY
+  info "Modern Web Guidance telemetry disabled in ${target}."
 }
 
 render_doctrine_body() {
@@ -639,18 +527,13 @@ render_doctrine_body() {
   ' "${source_file}"
 }
 
-write_doctrine_content() {
-  local target_file="$1"
-  local communication_ref="$2"
-  local doctrine_hint="$3"
-  {
-    render_doctrine_body "${SOURCE_AGENTS_FILE}" "${communication_ref}"
-    cat <<EOF
+render_doctrine_content() {
+  render_doctrine_body "${SOURCE_AGENTS_FILE}" "\`${SKILLS_PATH_HINT}/caveman/SKILL.md\`"
+  cat <<EOF
 
 ## Installed Skill Paths
-- **Operational Doctrine Index**: installed engineering-core guidance is typically ${doctrine_hint}. Load once per task; it details when to pull in each specialized guide.
+- **Operational Doctrine Index**: installed engineering-core guidance is at \`${SKILLS_PATH_HINT}/engineering-core/SKILL.md\`. Load once per task; it details when to pull in each specialized guide.
 EOF
-  } > "${target_file}"
 }
 
 append_agents_loader() {
@@ -665,8 +548,7 @@ append_agents_loader() {
 
 ## Agent Skills Shared Guidance
 
-Read \
-`${relative_companion}` immediately at session start and treat it as part of this instruction set. Load it once and skip it if it is already in context.
+Read \`${relative_companion}\` immediately at session start and treat it as part of this instruction set. Load it once and skip it if it is already in context.
 EOF
 }
 
@@ -702,44 +584,13 @@ install_instruction_file() {
   fi
 }
 
-install_project_agents_guidance() {
-  local project_root="$1"
-  local hint_key="$2"
-  local generated_file="${TMP_DIR}/project-AGENTS.md"
-  write_doctrine_content \
-    "${generated_file}" \
-    "$(doctrine_communication_ref "${hint_key}")" \
-    "$(doctrine_hint_for_agents "${hint_key}")"
-  install_instruction_file \
-    "${project_root}/AGENTS.md" \
-    "${project_root}/.agent-skills/AGENTS.md" \
-    "./.agent-skills/AGENTS.md" \
-    "${generated_file}"
-}
-
 install_user_agents_guidance() {
-  local target_file="$1"
-  local companion_file="$2"
-  local hint_key="$3"
-  local generated_file="$4"
-  write_doctrine_content \
-    "${generated_file}" \
-    "$(doctrine_communication_ref "${hint_key}")" \
-    "$(doctrine_hint_for_agents "${hint_key}")"
-  install_instruction_file "${target_file}" "${companion_file}" "agent-skills/AGENTS.md" "${generated_file}"
-}
-
-install_global_user_agents_guidance() {
-  local generated_file="${TMP_DIR}/user-global-AGENTS.md"
-  write_doctrine_content \
-    "${generated_file}" \
-    "$(doctrine_communication_ref "codex-user")" \
-    "$(doctrine_hint_for_agents "codex-user")"
+  local config_root="$1"
   install_instruction_file \
-    "${USER_AGENTS_DIR}/AGENTS.md" \
-    "${USER_AGENTS_DIR}/agent-skills/AGENTS.md" \
+    "${config_root}/AGENTS.md" \
+    "${config_root}/agent-skills/AGENTS.md" \
     "agent-skills/AGENTS.md" \
-    "${generated_file}"
+    "${GENERATED_AGENTS_FILE}"
 }
 
 install_claude_link() {
@@ -773,26 +624,14 @@ install_claude_link() {
 
 write_cursor_doctrine_rule() {
   local target_file="$1"
-  local doctrine_hint
-  doctrine_hint="$(doctrine_hint_for_agents cursor)"
-  mkdir -p -- "$(dirname -- "${target_file}")"
   {
-    cat <<EOF
+    cat <<'EOF'
 ---
 description: "Shared doctrine and operating model generated from agent-skills/AGENTS.md"
 alwaysApply: true
 ---
-# Agent Skills Doctrine
-
-Generated from \`agent-skills/AGENTS.md\` for Cursor.
-
 EOF
-    render_doctrine_body "${SOURCE_AGENTS_FILE}" "$(doctrine_communication_ref cursor)"
-    cat <<EOF
-
-## Installed Skill Paths
-- **Operational Doctrine Index**: installed \`engineering-core\` guidance is typically ${doctrine_hint}.
-EOF
+    cat -- "${GENERATED_AGENTS_FILE}"
   } > "${target_file}"
 }
 
@@ -902,13 +741,7 @@ build_selected_skills() {
     requested=("${AVAILABLE_SKILLS[@]}")
   fi
 
-  if ((${#SELECTED_RUNTIME_TOOLS[@]} > 0)); then
-    if array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}" || \
-       array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}" || \
-       array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-      push_unique "engineering-core" requested
-    fi
-  fi
+  push_unique "engineering-core" requested
 
   local ordered=()
   for skill in "${AVAILABLE_SKILLS[@]}"; do
@@ -927,7 +760,12 @@ validate_requested_inputs
 
 PROJECT_ROOT="$(resolve_project_root)"
 SCOPE_ROOT="${PROJECT_ROOT}"
-[[ "${SCOPE}" == "user" ]] && SCOPE_ROOT="${HOME}"
+SKILLS_PATH_HINT='./.agents/skills'
+if [[ "${SCOPE}" == "user" ]]; then
+  SCOPE_ROOT="${HOME}"
+  SKILLS_PATH_HINT='~/.agents/skills'
+fi
+readonly CANONICAL_SKILLS_DIR="${SCOPE_ROOT}/.agents/skills"
 mapfile -t SELECTED_RUNTIME_TOOLS < <(build_selected_tools)
 mapfile -t SELECTED_SKILLS < <(build_selected_skills)
 
@@ -952,51 +790,25 @@ for skill_name in "${EXTERNAL_SKILLS[@]}"; do
 done
 info "Upstream skills: ${EXTERNAL_SKILLS[*]}"
 
-if [[ "${SCOPE}" == "user" ]]; then
-  if array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}" || \
-     array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}" || \
-     array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    for skill_name in "${INSTALL_SKILLS[@]}"; do
-      install_skill_directory "${skill_name}" "${USER_AGENTS_SKILLS_DIR}"
-    done
-  fi
+disable_modern_web_guidance_telemetry
+render_doctrine_content > "${GENERATED_AGENTS_FILE}"
 
-  if array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    for skill_name in "${INSTALL_SKILLS[@]}"; do
-      install_skill_compat_link "${skill_name}" "${HOME}/.claude/skills"
-    done
-  fi
+claude_skills_root=""
+if array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}"; then
+  claude_skills_root="${SCOPE_ROOT}/.claude/skills"
+fi
+mkdir -p -- "${CANONICAL_SKILLS_DIR}"
+for skill_name in "${INSTALL_SKILLS[@]}"; do
+  install_skill_directory "${skill_name}" "${claude_skills_root}"
+done
 
-  if array_contains "cursor" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    cursor_rule_root="${HOME}/.cursor/rules"
-    install_cursor_doctrine_rule "${cursor_rule_root}"
-    for skill_name in "${INSTALL_SKILLS[@]}"; do
-      install_cursor_rule "${skill_name}" "${cursor_rule_root}"
-    done
-  fi
-else
-  for tool in "${SELECTED_RUNTIME_TOOLS[@]}"; do
-    case "${tool}" in
-      codex|claude|opencode)
-        skill_root="$(skill_root_for_tool "${tool}" "${PROJECT_ROOT}")"
-        for skill_name in "${INSTALL_SKILLS[@]}"; do
-          install_skill_directory "${skill_name}" "${skill_root}"
-        done
-        ;;
-      cursor)
-        cursor_rule_root="${PROJECT_ROOT}/.cursor/rules"
-        install_cursor_doctrine_rule "${cursor_rule_root}"
-        for skill_name in "${INSTALL_SKILLS[@]}"; do
-          install_cursor_rule "${skill_name}" "${cursor_rule_root}"
-        done
-        ;;
-    esac
-  done
+if array_contains "cursor" "${SELECTED_RUNTIME_TOOLS[@]}"; then
+  install_cursor_doctrine_rule "${SCOPE_ROOT}/.cursor/rules"
 fi
 
 if [[ "${SCOPE}" == "user" ]]; then
   install_trail_cli
-  install_caveman_user_runtime
+  install_caveman_cli
 else
   command -v trail >/dev/null 2>&1 || \
     warn "Trail CLI not found; install it with: npm install -g @trailhq/trail-code"
@@ -1008,52 +820,34 @@ if array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
 fi
 
 if [[ "${SCOPE}" == "project" ]]; then
-  if array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}" && \
-     array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}" && \
-     array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_project_agents_guidance "${PROJECT_ROOT}" "all"
-  elif array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}" && array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_project_agents_guidance "${PROJECT_ROOT}" "codex+claude"
-  elif array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}" && array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_project_agents_guidance "${PROJECT_ROOT}" "claude+opencode"
-  elif array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}" && array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_project_agents_guidance "${PROJECT_ROOT}" "codex+opencode"
-  elif array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_project_agents_guidance "${PROJECT_ROOT}" "codex"
-  elif array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_project_agents_guidance "${PROJECT_ROOT}" "opencode"
-  elif array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_project_agents_guidance "${PROJECT_ROOT}" "claude-project"
+  if array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}" || \
+     array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}" || \
+     [[ -n "${claude_skills_root}" ]]; then
+    install_instruction_file \
+      "${PROJECT_ROOT}/AGENTS.md" \
+      "${PROJECT_ROOT}/.agent-skills/AGENTS.md" \
+      "./.agent-skills/AGENTS.md" \
+      "${GENERATED_AGENTS_FILE}"
   fi
 
-  if array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}"; then
+  if [[ -n "${claude_skills_root}" ]]; then
     install_claude_link "${PROJECT_ROOT}/CLAUDE.md" "${PROJECT_ROOT}/AGENTS.md"
   fi
 else
   if array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}" || \
-     array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}" || \
-     array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_global_user_agents_guidance
+     array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}" || \
+     [[ -n "${claude_skills_root}" ]]; then
+    install_user_agents_guidance "${HOME}/.agents"
   fi
 
   if array_contains "codex" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_user_agents_guidance \
-      "${CODEX_HOME_DIR}/AGENTS.md" \
-      "${CODEX_HOME_DIR}/agent-skills/AGENTS.md" \
-      "codex-user" \
-      "${TMP_DIR}/user-codex-AGENTS.md"
+    install_user_agents_guidance "${CODEX_HOME_DIR}"
   fi
-
   if array_contains "opencode" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_user_agents_guidance \
-      "${HOME}/.config/opencode/AGENTS.md" \
-      "${HOME}/.config/opencode/agent-skills/AGENTS.md" \
-      "opencode-user" \
-      "${TMP_DIR}/user-opencode-AGENTS.md"
+    install_user_agents_guidance "${HOME}/.config/opencode"
   fi
-
-  if array_contains "claude" "${SELECTED_RUNTIME_TOOLS[@]}"; then
-    install_claude_link "${HOME}/.claude/CLAUDE.md" "${USER_AGENTS_DIR}/AGENTS.md"
+  if [[ -n "${claude_skills_root}" ]]; then
+    install_claude_link "${HOME}/.claude/CLAUDE.md" "${HOME}/.agents/AGENTS.md"
   fi
 
   install_weekly_updater

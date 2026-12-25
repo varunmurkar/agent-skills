@@ -18,6 +18,7 @@ from pathlib import Path
 NOTIFICATION_TITLE = "Agent skill updates available"
 NOTIFICATION_DISMISS = "Agent skill updates"
 APP_ID = "org.omarchy.agent-skill-updates"
+SKILLS_CLI = "skills@1.12.2"
 
 # Upstream repositories -> installed skill name -> directory inside the repository.
 # Caveman's CLI, proxy, and runtime are deliberately not managed here.
@@ -36,6 +37,26 @@ REPOS = (
     (
         "shadcn-ui/ui",
         {"shadcn": "skills/shadcn"},
+    ),
+    (
+        "GoogleChrome/modern-web-guidance",  # Published skills, not the -src build repo.
+        {
+            "modern-web-guidance": "skills/modern-web-guidance",
+            "chrome-extensions": "skills/chrome-extensions",
+        },
+    ),
+    (
+        "DietrichGebert/ponytail",
+        {
+            name: f"skills/{name}"
+            for name in (
+                "ponytail",
+                "ponytail-review",
+                "ponytail-audit",
+                "ponytail-debt",
+                "ponytail-task-to-pr",
+            )
+        },
     ),
     (
         "railwayapp/railway-skills",
@@ -60,8 +81,8 @@ REPOS = (
 )
 
 
-def skills_root() -> Path:
-    return Path.home() / ".agents" / "skills"
+def skills_root(base: Path | None = None) -> Path:
+    return (base or Path.home()) / ".agents" / "skills"
 
 
 def state_root() -> Path:
@@ -223,35 +244,45 @@ def prune_pending(state: dict) -> None:
             remove_path(child)
 
 
-def run(cmd: list[str], *, timeout: int = 120, env: dict | None = None) -> subprocess.CompletedProcess:
-    result = subprocess.run(cmd, text=True, capture_output=True, timeout=timeout, env=env)
+def run(
+    cmd: list[str], *, timeout: int = 120, env: dict | None = None, cwd: Path | None = None
+) -> subprocess.CompletedProcess:
+    result = subprocess.run(cmd, text=True, capture_output=True, timeout=timeout, env=env, cwd=cwd)
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
         raise RuntimeError(detail)
     return result
 
 
-def clone_repo(repo: str, dest: Path, paths: list[str]) -> str:
-    env = os.environ.copy()
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    clone = [
-        "git",
-        "-c",
-        "advice.detachedHead=false",
-        "clone",
-        "--quiet",
-        "--depth",
-        "1",
-        "--filter=blob:none",
-        "--sparse",
-        "--branch",
-        "main",
-        f"https://github.com/{repo}.git",
-        str(dest),
-    ]
-    run(clone, env=env)
-    run(["git", "-C", str(dest), "sparse-checkout", "set", *paths], env=env)
-    return run(["git", "-C", str(dest), "rev-parse", "HEAD"], env=env).stdout.strip()
+def fetch_repo(repo: str, workspace: Path, skills: dict[str, str]) -> dict[str, str]:
+    """Use the skills CLI as a fetcher, not to modify any live skill directories."""
+    env = os.environ | {
+        "DISABLE_TELEMETRY": "1",
+        "SKILLS_NO_CONFIG": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_ignore_scripts": "true",
+        "npm_config_update_notifier": "false",
+    }
+    run(
+        ["npx", "--yes", SKILLS_CLI, "add", repo, "--agent", "universal", "--yes", "--skill", *skills],
+        env=env,
+        cwd=workspace,
+    )
+    entries = json.loads((workspace / "skills-lock.json").read_text())["skills"]
+    revisions = {}
+    for name, rel in skills.items():
+        entry = entries.get(name, {})
+        commit = entry.get("commit")
+        if (
+            entry.get("source") != repo
+            or entry.get("skillPath") != f"{rel}/SKILL.md"
+            or not isinstance(commit, str)
+            or not commit
+            or not (skills_root(workspace) / name / "SKILL.md").is_file()
+        ):
+            raise RuntimeError(f"skills CLI did not fetch {name} from {rel}")
+        revisions[name] = commit
+    return revisions
 
 
 def fetch_skills(dest: Path) -> None:
@@ -259,16 +290,19 @@ def fetch_skills(dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     for repo, skills in REPOS:
         with tempfile.TemporaryDirectory(prefix="agent-skill-updates-") as tmp:
-            clone_dir = Path(tmp) / "repo"
-            commit = clone_repo(repo, clone_dir, list(skills.values()))
-            for name, rel in skills.items():
-                source = clone_dir / rel
+            workspace = Path(tmp)
+            try:
+                revisions = fetch_repo(repo, workspace, skills)
+            except (OSError, RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError(f"{repo}: {exc}") from exc
+            for name in skills:
+                source = skills_root(workspace) / name
                 tree_snapshot(source)
                 target = dest / name
                 if target.exists() or target.is_symlink():
                     remove_path(target)
                 copy_tree_safe(source, target)
-            print(f"Fetched {repo}@{commit[:12]}")
+            print(f"Fetched {repo} @ {', '.join(sorted({rev[:12] for rev in revisions.values()}))}")
     print(f"Fetched {sum(len(skills) for _, skills in REPOS)} third-party skills into {dest}")
 
 
@@ -452,21 +486,29 @@ def check() -> int:
     with StateLock():
         state = load_state()
         for repo, skills in REPOS:
+            installed = {}
+            for name, rel in skills.items():
+                local = skills_root() / name
+                if local.is_dir() and not local.is_symlink():
+                    installed[name] = rel
+                else:
+                    clear_pending(name, state)
+                    state["skipped"].pop(name, None)
+            if not installed:
+                continue
+
             with tempfile.TemporaryDirectory(prefix="agent-skill-updates-") as tmp:
+                workspace = Path(tmp)
                 try:
-                    clone_dir = Path(tmp) / "repo"
-                    commit = clone_repo(repo, clone_dir, list(skills.values()))
+                    revisions = fetch_repo(repo, workspace, installed)
                 except Exception as exc:
                     errors.append(f"{repo}: {exc}")
                     continue
-                for name, rel in skills.items():
+                for name, rel in installed.items():
                     local = skills_root() / name
-                    if not local.is_dir() or local.is_symlink():
-                        clear_pending(name, state)
-                        state["skipped"].pop(name, None)
-                        continue
                     try:
-                        source = clone_dir / rel
+                        source = skills_root(workspace) / name
+                        commit = revisions[name]
                         upstream_snapshot = tree_snapshot(source)
                         local_snapshot = tree_snapshot(local)
                         if upstream_snapshot == local_snapshot:
