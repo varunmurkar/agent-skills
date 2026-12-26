@@ -18,7 +18,7 @@ description: >
 
 ## Bootstrap or extend CI
 
-When asked to set up or extend CI, also follow [project bootstrap](references/project-bootstrap.md) to inventory checks, establish missing API generation, and install matching local hooks. Use the supplied `telchar-ci` checkout as the reusable CI catalog. Do not install hooks or change files during an audit-only task.
+When asked to set up or extend CI, also follow [project bootstrap](references/project-bootstrap.md) to inventory checks, establish missing API generation, and install matching local hooks. Do not install hooks or change files during an audit-only task.
 
 ## Tools
 
@@ -26,4 +26,6 @@ Reuse tools that cover the control. Prefer free native features or maintained, w
 
 Examples: Semgrep CE with vetted rules for SAST, Trivy for dependencies and images, Gitleaks for secrets. Prefer protected native secrets and short-lived identities.
 
-Reuse versioned shared CI at `telchar-works/ci` (GitLab canonical, GitHub mirror). Keep it generic and public. Keep credentials and client details in callers.
+## Shared CI catalog
+
+Reuse versioned CI definitions from the catalog for the project's active CI forge: [GitLab CI](https://gitlab.com/telchar-works/ci) or [GitHub Actions](https://github.com/Telchar-Works/ci). Keep the catalog generic and public. Keep credentials and client details in callers.

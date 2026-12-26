@@ -15,7 +15,7 @@ Inventory current tests, lint, builds, contract checks, and security controls. R
 
 Verify upstream behavior and free OSS availability. Look for independent adoption or community endorsement, such as a maintained [MegaLinter integration](https://github.com/oxsecurity/megalinter) or use in an established project. Treat popularity as adoption evidence, not proof of suitability. Prefer native controls and existing shared CI; add project-specific policy only for uncovered requirements.
 
-Add applicable controls that close gaps: [Hadolint](https://github.com/hadolint/hadolint) for Dockerfiles, [Semgrep CE](https://semgrep.dev/docs/semgrep-ce-languages) with vetted Python and TypeScript rules, scheduled vulnerability scans, and CI policy regression tests. Keep reusable implementations in `telchar-works/ci` and caller settings and credentials in each consuming repo.
+Add applicable controls that close gaps: [Hadolint](https://github.com/hadolint/hadolint) for Dockerfiles, [Semgrep CE](https://semgrep.dev/docs/semgrep-ce-languages) with vetted Python and TypeScript rules, scheduled vulnerability scans, and CI policy regression tests. Keep reusable implementations in the [shared CI catalog](../SKILL.md#shared-ci-catalog) and caller settings and credentials in each consuming repo.
 
 ## Prove gates before cutover
 
