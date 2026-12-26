@@ -1,4 +1,4 @@
-# agent-skills
+# Agent Skills
 
 Reusable agent skills and companion instruction files for Codex, Claude Code, Cursor, OpenCode, Pi, and other agents compatible with the `.agents` standard.
 
@@ -8,20 +8,20 @@ Repository-owned skills (checked in):
 
 Core workflow:
 
-- `engineering-core`
-- `backend`
-- `frontend`
-- `testing`
-- `pr-review` — PR/code review entrypoint and quality gates
+- `engineering-core` — shared engineering standards and verification
+- `backend` — application logic, APIs, and persistence
+- `frontend` — UI components, styling, and interactions
+- `testing` — test design, coverage, and failure diagnosis
+- `review` — quality gates and code review for local changes, commits, branches, PRs, and MRs
 
 Security and platform:
 
-- `security-best-practices`
-- `harden-ci` (GitHub Actions and GitLab CI)
+- `security-best-practices` — secure coding guidance by language and framework
+- `harden-ci` — security audits and hardening for GitHub Actions and GitLab CI
 
 Documentation:
 
-- `find-docs`
+- `find-docs` — current documentation, API references, and examples
 
 Third-party skills (fetched from their owner repositories at install time):
 
@@ -47,6 +47,8 @@ Modern Web Guidance or Ponytail.
 ```bash
 ./scripts/install-agent-skills.sh --scope project --tool all
 ```
+
+Restart your agent to pick up new or updated skills.
 
 The script supports two scopes:
 
@@ -111,49 +113,6 @@ The timer checks installed third-party skills weekly. Make sure Node.js and
 `agent-skill-updates tui`; to check without waiting for the timer, run
 `agent-skill-updates check`.
 
-### Codex
-
-- Skills:
-  - project: `.agents/skills/<skill>/SKILL.md`
-  - user: `~/.agents/skills/<skill>/SKILL.md`
-- Guidance:
-  - global: `~/.agents/AGENTS.md`
-  - project: `AGENTS.md`
-  - user: `${CODEX_HOME:-~/.codex}/AGENTS.md`
-
-### Claude Code
-
-- Skills:
-  - project compatibility: `.claude/skills/<skill>` symlink to `.agents/skills/<skill>`
-  - user compatibility: `~/.claude/skills/<skill>` symlink to `~/.agents/skills/<skill>`
-- Guidance:
-  - global: `~/.agents/AGENTS.md`
-  - project: `CLAUDE.md` (symlink to project `AGENTS.md`)
-  - user: `~/.claude/CLAUDE.md` (symlink to `~/.agents/AGENTS.md`)
-
-### OpenCode
-
-- Skills:
-  - project: `.agents/skills/<skill>/SKILL.md`
-  - user: `~/.agents/skills/<skill>/SKILL.md`
-- Guidance:
-  - global: `~/.agents/AGENTS.md`
-  - project: `AGENTS.md`
-  - user: `~/.config/opencode/AGENTS.md`
-
-### Pi
-
-Pi discovers the shared skills without a separate install target or Pi-specific files.
-
-### Cursor
-
-Cursor discovers the shared skills. The installer generates only the doctrine
-rule, `00-agent-skills-doctrine.mdc`, under `.cursor/rules/` for the selected scope.
-
-## Start using the skills
-
-`harden-ci` replaces `harden-github-actions`. After installing it, remove the old installed copy from skill discovery. Use `harden-ci` for CI security audits or setup; it refreshes a single shared upstream reference on demand.
-
 ## Cost-effective agents
 
 The installer also installs a read-only OpenCode `explore` agent using
@@ -162,45 +121,7 @@ The installer also installs a read-only OpenCode `explore` agent using
 - user: `~/.config/opencode/agents/explore.md`
 - project: `.opencode/agents/explore.md`
 
-Project configuration overrides the user-level agent. Restart OpenCode after
-installation so it reloads the agent configuration. Run `trail init` in each
-repository you want indexed for Trail-backed search.
-
-### Codex
-
-Start Codex from the repo root or any subdirectory covered by the installed scope. Codex can pick up these skills automatically, or you can invoke them directly with `$<skill-name>`.
-
-Examples:
-
-```text
-$backend
-$testing
-```
-
-### Claude Code
-
-Start Claude Code in the target repo after installation. Claude can auto-load the installed skills, and you can invoke them directly with `/<skill-name>`.
-
-Examples:
-
-```text
-/backend
-/testing
-```
-
-### OpenCode
-
-Start OpenCode in the target repo after installation. OpenCode discovers the installed skills and can load them through its native `skill` tool or when they match the request.
-
-Example:
-
-```text
-skill("caveman")
-```
-
-### Cursor
-
-Open the project in the Cursor Agents Window. Restart Cursor if the shared skills or doctrine rule do not appear immediately.
+Project configuration overrides the user-level agent.
 
 ## Notes
 
