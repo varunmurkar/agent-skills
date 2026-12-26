@@ -131,3 +131,7 @@ Project configuration overrides the user-level agent.
 - Project installs never enable the weekly timer.
 - Repository-owned skills live under `skills/`; third-party skill allowlists are in `scripts/agent_skill_updates.py` and shared by the installer and updater.
 - Run `python3 scripts/test_agent_skill_updates.py` to test the fetcher and updater.
+
+## License
+
+Released under the [MIT License](LICENSE).
