@@ -17,7 +17,7 @@ Core workflow:
 Security and platform:
 
 - `security-best-practices` — secure coding guidance by language and framework
-- `harden-ci` — security audits and hardening for GitHub Actions and GitLab CI
+- `harden-ci` — security audits, hardening, and CI bootstrap with local hooks and API contract generation for GitHub Actions and GitLab CI
 
 Documentation:
 

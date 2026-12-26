@@ -1,8 +1,9 @@
 ---
 name: harden-ci
 description: >
-  Audit or harden GitHub Actions and GitLab CI/CD. Use for CI trust boundaries,
-  supply-chain controls, zizmor findings, or secure CI setup. Skip routine CI edits.
+  Audit, harden, or bootstrap GitHub Actions and GitLab CI/CD. Use for CI trust
+  boundaries, supply-chain controls, zizmor findings, or setting up CI with
+  local Git hooks and OpenAPI regeneration. Skip routine CI edits.
 ---
 
 # Harden CI
@@ -14,6 +15,10 @@ description: >
 5. Security updates: immediate. Other releases: wait at least seven days. Check updater and installer rules; one can still block the other.
 6. Protect the owner's quota. External commits need maintainer approval for that revision before owner-funded CI or metered integrations run. Use native controls first. For optional review automation, a maintainer applies `needs review`; validate actor and head SHA, consume the label once, and require a fresh request after a push.
 7. Verify jobs, repository settings, and merge enforcement. Apply the [parity acceptance criteria](references/security-parity.md) before retiring any predecessor. A skipped, inaccessible, or unsupported check is not a pass.
+
+## Bootstrap or extend CI
+
+When asked to set up or extend CI, also follow [project bootstrap](references/project-bootstrap.md) to inventory checks, establish missing API generation, and install matching local hooks. Use the supplied `telchar-ci` checkout as the reusable CI catalog. Do not install hooks or change files during an audit-only task.
 
 ## Tools
 

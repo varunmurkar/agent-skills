@@ -1,4 +1,4 @@
 interface:
   display_name: "Harden CI"
-  short_description: "Secure GitHub Actions and GitLab CI"
-  default_prompt: "Audit or harden this project's CI. Reuse existing tools and check who can trigger runs."
+  short_description: "Secure CI and bootstrap local checks"
+  default_prompt: "Use harden-ci and Telchar CI to set up this project's CI and local hooks. Where applicable, reuse or add runtime-derived OpenAPI generation and verify drift is caught locally and in CI."
